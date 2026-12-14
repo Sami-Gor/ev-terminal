@@ -9,13 +9,30 @@ import { DATES, genHist } from '../utils/demo-engine.js';
 /** Fallback origin for pages not served by the app itself (dev ports). */
 export const API_ORIGIN = 'http://127.0.0.1:3000';
 
-const SERVED_BY_APP = location.protocol.startsWith('http') && location.port === '3000';
+/**
+ * Resolve REST base + WebSocket URL from a Location-like object.
+ *   - port 3000 (served by the app): relative REST paths, same-host socket
+ *   - port 8901 (local static dev server): local backend fallback (unchanged)
+ *   - any other http(s) origin (e.g. https://<app>.onrender.com): same-origin
+ *   - non-http contexts: local backend fallback (unchanged)
+ */
+function resolveEndpoints(loc) {
+  const protocol = loc.protocol || '';
+  const host = loc.host || '';
+  if (protocol.startsWith('http') && loc.port === '3000') {
+    return { apiBase: '', wsUrl: (protocol === 'https:' ? 'wss://' : 'ws://') + host };
+  }
+  if (protocol.startsWith('http') && loc.port !== '8901') {
+    return { apiBase: loc.origin, wsUrl: (protocol === 'https:' ? 'wss:' : 'ws:') + '//' + host };
+  }
+  return { apiBase: API_ORIGIN, wsUrl: 'ws://localhost:3000' };
+}
 
-export const API_BASE = SERVED_BY_APP ? '' : API_ORIGIN;
+const ENDPOINTS = resolveEndpoints(location);
+
+export const API_BASE = ENDPOINTS.apiBase;
 /** WS endpoint: same host when served by the app, local dev server otherwise. */
-export const WS_URL = SERVED_BY_APP
-  ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
-  : 'ws://localhost:3000';
+export const WS_URL = ENDPOINTS.wsUrl;
 
 /** GET JSON with unified error shape (err.status / err.message). */
 export async function fetchJson(path) {

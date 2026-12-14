@@ -31,9 +31,8 @@ const pollLabel = USE_MOCK_DATA ? 'mock telemetry'
   : PROVIDER_MODE === 'polygon' ? 'polygon stream + REST resync' : 'provider quotes';
 
 server.listen(PORT, HOST, () => {
-  const shownHost = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
-  console.log(`EVT://TERMINAL backend → http://${shownHost}:${PORT}  (host: ${HOST}, provider: ${PROVIDER_MODE}, poll: ${effectivePollMs}ms)`);
-  console.log(`WebSocket feed       → ws://${shownHost}:${PORT}`);
+  console.log(`EVT://TERMINAL backend → http://${HOST}:${PORT}  (provider: ${PROVIDER_MODE}, poll: ${effectivePollMs}ms)`);
+  console.log(`WebSocket feed       → ws://${HOST}:${PORT}`);
   if (PROVIDER_MODE === 'demo') {
     console.log('No POLYGON_API_KEY / FMP_API_KEY set — running the built-in simulated feed.');
   }
