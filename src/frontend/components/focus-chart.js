@@ -7,14 +7,16 @@ import { chartState, getTracker } from '../services/store.js';
 import { API_BASE, fetchJson } from '../services/api.js';
 import { DATES } from '../utils/demo-engine.js';
 import { atr14, structurePivots, detectZones } from '../utils/indicators.mjs';
+import { chartRenderSignature, shouldRenderChart } from '../utils/chart-render-guard.mjs';
 import { $, fnum, fchg, fvol, fmtBig, CLS } from '../utils/format.js';
-import { upColor, downColor, upRgb, downRgb } from '../utils/theme.js';
+import { upColor, downColor, upRgb, downRgb, isHighContrast } from '../utils/theme.js';
 
 // ---- module state -------------------------------------------------------
 let chartMode = 'single';
 const mtfCache = {};
 const mtfState = { panels: null, lines: null, label: null };
 let liveRefs = null;
+let lastRenderSignature = null;
 const risk = {
   bal: 10000, pct: 1, atrMult: 1.5,
   entry: null, sl: null, atr: null, sym: null,
@@ -373,18 +375,46 @@ function renderSingle(t) {
   } else if (inspector) inspector.remove();
 }
 
+/** Snapshot of the chart's drawing inputs for the redraw guard. */
+function currentRenderSignature() {
+  const t = getTracker(chartState.focus);
+  const sym = t ? t.sym : '';
+  const structureEl = $('ovl-structure');
+  return chartRenderSignature({
+    symbol: sym,
+    timeframe: chartMode,
+    hist: t ? t.hist : null,
+    mtf: { '4h': mtfCache[sym + '|4h'], '15m': mtfCache[sym + '|15m'] },
+    cross: chartState.cross,
+    pinned: chartState.pinned,
+    structure: !!(structureEl && structureEl.checked),
+    prevClose: t ? t.prevClose : null,
+    r52: t ? t.r52 : null,
+    risk: {
+      sym: risk.sym, bal: risk.bal, pct: risk.pct,
+      entry: risk.entry, sl: risk.sl, atrMult: risk.atrMult, atr: risk.atr,
+    },
+    highContrast: isHighContrast(),
+  });
+}
+
 // ---- public entry -------------------------------------------------------
 export function renderChart() {
+  const signature = currentRenderSignature();
+  if (!shouldRenderChart(lastRenderSignature, signature)) return false;
   const t = getTracker(chartState.focus);
   if (!t || !t.hist || !t.hist.length) {          // self-healing loading state
     $('ch-title').textContent = (t ? t.sym : '') + ' · LOADING HISTORY…';
     $('ch-readout').innerHTML = '';
     $('ch-sumvol').textContent = '';
     $('ch-svg').innerHTML = `<text x="410" y="165" fill="#6E7681" font-size="13" text-anchor="middle" font-family="inherit">awaiting /api/history/${t ? t.sym : ''} …</text>`;
-    return;
+    lastRenderSignature = currentRenderSignature();
+    return true;
   }
-  if (chartMode === 'mtf') { renderMTF(t); return; }
-  renderSingle(t);
+  if (chartMode === 'mtf') renderMTF(t);
+  else renderSingle(t);
+  lastRenderSignature = currentRenderSignature();  // render may re-anchor risk state
+  return true;
 }
 
 /** Current risk snapshot (used by the journal's LOG TRADE button). */
@@ -418,12 +448,17 @@ export function initChartControls() {
   // keyboard crosshair (single view)
   document.addEventListener('keydown', e => {
     if (chartMode === 'mtf') return;
+    // Typing in search/symbol/risk inputs must never move or redraw the chart.
+    const tag = (e.target && e.target.tagName ? e.target.tagName : '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
     const focused = getTracker(chartState.focus);
     const lastIdx = focused && focused.hist && focused.hist.length ? focused.hist.length - 1 : 59;
     if (e.key === 'ArrowLeft') { chartState.cross = Math.max(0, chartState.cross - 1); renderChart(); e.preventDefault(); }
     else if (e.key === 'ArrowRight') { chartState.cross = Math.min(lastIdx, chartState.cross + 1); renderChart(); e.preventDefault(); }
     else if (e.key === 'Enter') { chartState.pinned = Math.min(chartState.cross, lastIdx); renderChart(); e.preventDefault(); }
-    else if (e.key === 'Escape') { chartState.pinned = null; renderChart(); }
+    else if (e.key === 'Escape') {
+      if (chartState.pinned !== null) { chartState.pinned = null; renderChart(); }
+    }
   });
 
   // MTF synchronized crosshair (hover)
