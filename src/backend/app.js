@@ -21,6 +21,9 @@ const newsRoutes = require('./routes/news.routes');
 
 const app = express();
 app.disable('x-powered-by');
+/* One reverse-proxy hop (Render/nginx): let Express derive req.ip from
+ * X-Forwarded-For so the rate limiter buckets per client, not per proxy. */
+app.set('trust proxy', 1);
 
 /* connect-src follows the same allowlist as CORS (http(s) origins plus their
  * ws(s) variants) instead of a separate hardcoded list that could drift. */
