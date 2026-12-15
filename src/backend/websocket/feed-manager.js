@@ -134,13 +134,14 @@ function init(httpServer) {
   });
 
   // heartbeat: terminate dead sockets every WS_HEARTBEAT_MS
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     for (const [ws, info] of clients) {
       if (!info.alive) { ws.terminate(); clients.delete(ws); continue; }
       info.alive = false;
       try { ws.ping(); } catch (e) { ws.terminate(); }
     }
   }, config.WS_HEARTBEAT_MS);
+  heartbeat.unref();
 
   // market-data cache refresh → broadcast to all OPEN registered clients
   marketData.onCacheUpdate(snapshot => {
