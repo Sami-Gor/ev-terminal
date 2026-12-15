@@ -93,7 +93,10 @@ function extractPriority(text, sentiment) {
 
 function extractImpact(text, sentiment, priority) {
   const base = priority === 'High' ? 8 : priority === 'Medium' ? 5 : 3;
-  const boost = sentiment === 'Neutral' ? 0 : Math.min(Math.round(Math.random()), 1);
+  // Deterministic 0/1 boost from the text itself (was Math.random()).
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash += text.charCodeAt(i);
+  const boost = sentiment === 'Neutral' ? 0 : hash % 2;
   return Math.max(1, Math.min(10, base + boost));
 }
 

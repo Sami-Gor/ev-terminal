@@ -212,13 +212,15 @@ function numOrNull(v) {
 }
 
 /** US/Eastern calendar parts for a timestamp (daily bars are ET-dated). */
+const ET_PARTS_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', hourCycle: 'h23', weekday: 'short',
+});
+
 function etParts(date = new Date()) {
   const p = {};
-  for (const part of new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', hourCycle: 'h23', weekday: 'short',
-  }).formatToParts(date)) p[part.type] = part.value;
+  for (const part of ET_PARTS_FORMAT.formatToParts(date)) p[part.type] = part.value;
   return p;
 }
 
