@@ -34,10 +34,37 @@ function normalizeSymbols(raw) {
     : [];
 }
 
+/** Outbound buffer ceiling: above this, drop ticks for a slow client instead
+ *  of queueing unboundedly (the client is not closed). */
+const MAX_BUFFERED_BYTES = 64 * 1024;
+let droppedSends = 0;
+
+function tickFrame(t) {
+  return {
+    type: 'tick', symbol: t.symbol, price: t.price,
+    change: Number.isFinite(t.change) ? t.change : 0,
+    percentChange: Number.isFinite(t.percentChange) ? t.percentChange : 0,
+    volume: Number.isFinite(t.volume) ? t.volume : 0,
+  };
+}
+
 function safeSend(ws, payload) {
-  if (ws.readyState === 1) {
-    try { ws.send(JSON.stringify(payload)); } catch (e) { dropClient(ws); }
+  if (ws.readyState !== 1) return;
+  if (ws.bufferedAmount > MAX_BUFFERED_BYTES) { droppedSends++; return; }
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch (e) {
+    dropClient(ws);
+    try { ws.terminate(); } catch (err) { /* already closed */ }
   }
+}
+
+/** True when any connected client still subscribes to this symbol. */
+function isSubscribedByAnyClient(sym) {
+  for (const info of clients.values()) {
+    if (info.subscriptions.has(sym)) return true;
+  }
+  return false;
 }
 
 /** Remove a socket from the registry and prune orphaned global subscriptions. */
@@ -54,20 +81,19 @@ function dropClient(ws) {
 
 /**
  * Push the latest cached ticks to one client (cold-start elimination).
- * A client with no explicit subscriptions receives the full board; after any
- * subscribe/unsubscribe it receives only its subscribed symbols.
+ * A client with no explicit subscriptions receives the full board; with
+ * `onlySymbols`, only those symbols are sent (newly accepted subscriptions).
  */
-function sendSnapshot(ws, info) {
+function sendSnapshot(ws, info, onlySymbols) {
   const cached = marketData.getCachedMarketData();
   if (!cached) return;
   for (const t of cached.tickers) {
-    if (info.subscriptions.size && !info.subscriptions.has(t.symbol)) continue;
-    safeSend(ws, {
-      type: 'tick', symbol: t.symbol, price: t.price,
-      change: Number.isFinite(t.change) ? t.change : 0,
-      percentChange: Number.isFinite(t.percentChange) ? t.percentChange : 0,
-      volume: Number.isFinite(t.volume) ? t.volume : 0,
-    });
+    if (onlySymbols) {
+      if (!onlySymbols.has(t.symbol)) continue;
+    } else if (info.subscriptions.size && !info.subscriptions.has(t.symbol)) {
+      continue;
+    }
+    safeSend(ws, tickFrame(t));
   }
 }
 
@@ -107,6 +133,7 @@ function init(httpServer) {
       if (msg.type === 'subscribe') {
         const requested = normalizeSymbols(msg.symbols);
         const accepted = [];
+        const added = new Set();
         for (const sym of requested) {
           if (info.subscriptions.has(sym)) { accepted.push(sym); continue; }
           if (info.subscriptions.size >= config.WS_MAX_SYMBOLS_PER_CLIENT) {
@@ -116,12 +143,16 @@ function init(httpServer) {
           info.subscriptions.add(sym);
           globalSubscriptions.add(sym);
           accepted.push(sym);
+          added.add(sym);
         }
         safeSend(ws, { type: 'subscribed', symbols: accepted });
-        sendSnapshot(ws, info);                      // snapshot covering the new symbols
+        if (added.size) sendSnapshot(ws, info, added);   // snapshot only for newly accepted symbols
       } else if (msg.type === 'unsubscribe') {
         const syms = normalizeSymbols(msg.symbols);
-        syms.forEach(s => info.subscriptions.delete(s));
+        for (const s of syms) {
+          info.subscriptions.delete(s);
+          if (!isSubscribedByAnyClient(s)) globalSubscriptions.delete(s);
+        }
         safeSend(ws, { type: 'unsubscribed', symbols: syms });
       } else {
         safeSend(ws, { type: 'error', error: 'Unsupported message type' });
@@ -134,26 +165,24 @@ function init(httpServer) {
   });
 
   // heartbeat: terminate dead sockets every WS_HEARTBEAT_MS
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     for (const [ws, info] of clients) {
       if (!info.alive) { ws.terminate(); clients.delete(ws); continue; }
       info.alive = false;
       try { ws.ping(); } catch (e) { ws.terminate(); }
     }
   }, config.WS_HEARTBEAT_MS);
+  heartbeat.unref();
 
-  // market-data cache refresh → broadcast to all OPEN registered clients
-  marketData.onCacheUpdate(snapshot => {
+  // market-data cache refresh → broadcast only symbols changed since the last flush
+  marketData.onCacheUpdate((snapshot, dirty) => {
+    if (!snapshot || !dirty || !dirty.size) return;
     for (const [ws, info] of clients) {
       if (ws.readyState !== 1) continue;             // OPEN only
       for (const t of snapshot.tickers) {
+        if (!dirty.has(t.symbol)) continue;          // unchanged since last flush
         if (info.subscriptions.size && !info.subscriptions.has(t.symbol)) continue;  // subscribed → only their symbols
-        safeSend(ws, {
-          type: 'tick', symbol: t.symbol, price: t.price,
-          change: Number.isFinite(t.change) ? t.change : 0,
-          percentChange: Number.isFinite(t.percentChange) ? t.percentChange : 0,
-          volume: Number.isFinite(t.volume) ? t.volume : 0,
-        });
+        safeSend(ws, tickFrame(t));
       }
     }
   });
@@ -167,4 +196,4 @@ function subscribedSymbols() {
   return [...globalSubscriptions];
 }
 
-module.exports = { init, clientCount, subscribedSymbols };
+module.exports = { init, clientCount, subscribedSymbols, safeSend };

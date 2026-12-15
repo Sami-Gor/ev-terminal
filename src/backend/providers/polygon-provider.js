@@ -212,13 +212,15 @@ function numOrNull(v) {
 }
 
 /** US/Eastern calendar parts for a timestamp (daily bars are ET-dated). */
+const ET_PARTS_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', hourCycle: 'h23', weekday: 'short',
+});
+
 function etParts(date = new Date()) {
   const p = {};
-  for (const part of new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', hourCycle: 'h23', weekday: 'short',
-  }).formatToParts(date)) p[part.type] = part.value;
+  for (const part of ET_PARTS_FORMAT.formatToParts(date)) p[part.type] = part.value;
   return p;
 }
 
@@ -360,10 +362,12 @@ async function snapshotQuotes(syms, get) {
   const out = new Map();
   for (const t of data.tickers || []) {
     const price = (t.lastTrade && t.lastTrade.p) || (t.min && t.min.p) || (t.day && t.day.c) || (t.prevDay && t.prevDay.c) || 0;
+    const previousClose = t.prevDay && Number.isFinite(t.prevDay.c) ? t.prevDay.c : null;
     const change = Number.isFinite(t.todaysChange) ? t.todaysChange : +(price - (t.prevDay ? t.prevDay.c : price)).toFixed(2);
     const pct = Number.isFinite(t.todaysChangePerc) ? t.todaysChangePerc : 0;
     out.set(t.ticker, {
       price,
+      previousClose,
       change,
       percentChange: pct,
       volume: (t.day && t.day.v) || 0,

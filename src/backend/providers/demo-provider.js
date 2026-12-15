@@ -88,6 +88,7 @@ function demoTick(sym) {
   const change = +(s.price - s.prevClose).toFixed(2);
   return {
     price: +s.price.toFixed(2),
+    previousClose: s.prevClose,
     change,
     percentChange: +(change / s.prevClose * 100).toFixed(2),
     volume: s.volume,
