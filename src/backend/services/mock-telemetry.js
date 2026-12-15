@@ -42,6 +42,7 @@ function generateMockTelemetry() {
       symbol: u.sym,
       name: u.name,
       price: tick.price,
+      previousClose: tick.previousClose,
       change: tick.change,
       percentChange: tick.percentChange,
       volume: tick.volume,

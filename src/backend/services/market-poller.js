@@ -22,6 +22,21 @@ function quotePriceOf(q) {
   return Number.isFinite(q.price) && q.price > 0 ? q.price : 0;
 }
 
+/** Maps a provider quote into a cache ticker row, carrying the previous close
+ *  (when the provider supplies one) so live ticks can measure day change. */
+function tickerFromQuote(symbol, q) {
+  const row = {
+    symbol,
+    name: q.name || symbol,
+    price: quotePriceOf(q),
+    change: Number.isFinite(q.change) ? q.change : 0,
+    percentChange: Number.isFinite(q.percentChange) ? q.percentChange : 0,
+    volume: Number.isFinite(q.volume) ? q.volume : 0,
+  };
+  if (Number.isFinite(q.previousClose) && q.previousClose > 0) row.previousClose = q.previousClose;
+  return row;
+}
+
 /** Fetches live quotes via the configured provider; returns null on failure.
  *  Freshly fetched symbols are published to the cache as they complete
  *  (`onQuote`) so a paced free-tier board fills progressively; the full-cycle
@@ -29,25 +44,11 @@ function quotePriceOf(q) {
  *  external source — the last known values are retained. */
 async function fetchExternalTelemetry(syms, getQuotes) {
   const partial = (symbol, q) => {
-    cache.applyQuoteBatch([{
-      symbol,
-      name: q.name || symbol,
-      price: quotePriceOf(q),
-      change: Number.isFinite(q.change) ? q.change : 0,
-      percentChange: Number.isFinite(q.percentChange) ? q.percentChange : 0,
-      volume: Number.isFinite(q.volume) ? q.volume : 0,
-    }]);
+    cache.applyQuoteBatch([tickerFromQuote(symbol, q)]);
   };
   try {
     const quotes = await getQuotes(syms, { onQuote: partial });
-    const tickers = [...quotes.entries()].map(([symbol, q]) => ({
-      symbol,
-      name: q.name || symbol,
-      price: quotePriceOf(q),
-      change: Number.isFinite(q.change) ? q.change : 0,
-      percentChange: Number.isFinite(q.percentChange) ? q.percentChange : 0,
-      volume: Number.isFinite(q.volume) ? q.volume : 0,
-    }));
+    const tickers = [...quotes.entries()].map(([symbol, q]) => tickerFromQuote(symbol, q));
     lastLoggedError = null;
     return { tickers, vehicles: cache.marketCache.vehicles };
   } catch (e) {

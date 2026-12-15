@@ -51,10 +51,18 @@ function markStaleRetained() {
   marketCache.meta.lastError = 'retained previous cache after failed refresh';
 }
 
+/** Normalizes a quote/ticker entry for storage: provider quotes carry
+ *  `previousClose`, the cache row keeps it internally as `prevClose`. */
+function normalizeTickerEntry(entry) {
+  const { previousClose, ...row } = entry;
+  if (Number.isFinite(previousClose) && previousClose > 0) row.prevClose = previousClose;
+  return row;
+}
+
 /** Replaces the cached board wholesale after a successful poll. */
 function applyMarketSnapshot(tickers, vehicles) {
   marketCache.updatedAt = new Date().toISOString();
-  marketCache.tickers = tickers;
+  marketCache.tickers = tickers.map(normalizeTickerEntry);
   marketCache.vehicles = vehicles;
   marketCache.meta.lastError = null;
   notifyCacheUpdate();
@@ -66,7 +74,8 @@ function applyMarketSnapshot(tickers, vehicles) {
 function applyQuoteBatch(entries) {
   if (!Array.isArray(entries) || !entries.length) return;
   const bySym = new Map(marketCache.tickers.map(t => [t.symbol, t]));
-  for (const e of entries) {
+  for (const raw of entries) {
+    const e = normalizeTickerEntry(raw);
     const existing = bySym.get(e.symbol);
     if (existing) Object.assign(existing, e);
     else { const row = { ...e }; marketCache.tickers.push(row); bySym.set(e.symbol, row); }
@@ -84,10 +93,16 @@ function applyQuoteBatch(entries) {
 function ingestLiveTick(symbol, price, size) {
   const t = marketCache.tickers.find(x => x.symbol === symbol);
   if (!t) return;
-  const prev = Number.isFinite(t.prevClose) ? t.prevClose : t.price;
+  const hasPrevClose = Number.isFinite(t.prevClose) && t.prevClose > 0;
+  const prev = hasPrevClose ? t.prevClose : t.price;
   t.price = price;
-  t.change = Number.isFinite(prev) ? +(price - prev).toFixed(2) : 0;
-  t.percentChange = prev ? +((price - prev) / prev * 100).toFixed(2) : 0;
+  if (hasPrevClose) {
+    t.change = +(price - prev).toFixed(2);
+    t.percentChange = +((price - prev) / prev * 100).toFixed(2);
+  } else {
+    t.change = Number.isFinite(prev) ? +(price - prev).toFixed(2) : 0;
+    t.percentChange = prev ? +((price - prev) / prev * 100).toFixed(2) : 0;
+  }
   t.volume = size ? (t.volume || 0) + size : t.volume;
   marketCache.updatedAt = new Date().toISOString();
   if (!liveFlushPending) {
@@ -104,7 +119,11 @@ function getCachedMarketData() {
   if (!marketCache.updatedAt) return null;
   return {
     updatedAt: marketCache.updatedAt,
-    tickers: marketCache.tickers.map(t => ({ ...t })),
+    // prevClose is an internal day reference — never exposed in /api/market.
+    tickers: marketCache.tickers.map(t => {
+      const { prevClose, ...row } = t;
+      return row;
+    }),
     vehicles: marketCache.vehicles.map(v => ({ ...v })),
     meta: { ...marketCache.meta },
   };

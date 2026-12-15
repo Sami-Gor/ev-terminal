@@ -360,10 +360,12 @@ async function snapshotQuotes(syms, get) {
   const out = new Map();
   for (const t of data.tickers || []) {
     const price = (t.lastTrade && t.lastTrade.p) || (t.min && t.min.p) || (t.day && t.day.c) || (t.prevDay && t.prevDay.c) || 0;
+    const previousClose = t.prevDay && Number.isFinite(t.prevDay.c) ? t.prevDay.c : null;
     const change = Number.isFinite(t.todaysChange) ? t.todaysChange : +(price - (t.prevDay ? t.prevDay.c : price)).toFixed(2);
     const pct = Number.isFinite(t.todaysChangePerc) ? t.todaysChangePerc : 0;
     out.set(t.ticker, {
       price,
+      previousClose,
       change,
       percentChange: pct,
       volume: (t.day && t.day.v) || 0,
