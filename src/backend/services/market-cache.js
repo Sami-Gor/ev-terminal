@@ -25,6 +25,15 @@ const marketCache = {
 const cacheUpdateListeners = [];
 let liveFlushPending = false;
 
+/** Symbols whose tick fields changed since the last flush. Cache writes mark
+ *  them; notifyCacheUpdate hands the set to listeners and clears it. */
+const dirtySymbols = new Set();
+const TICK_FIELDS = ['price', 'change', 'percentChange', 'volume'];
+
+function tickFieldsChanged(before, after) {
+  return TICK_FIELDS.some(k => before[k] !== after[k]);
+}
+
 /** Subscribe to every cache refresh (used by the WebSocket feed manager). */
 function onCacheUpdate(cb) {
   cacheUpdateListeners.push(cb);
@@ -32,8 +41,10 @@ function onCacheUpdate(cb) {
 
 function notifyCacheUpdate() {
   const snapshot = getCachedMarketData();
+  const dirty = new Set(dirtySymbols);
+  dirtySymbols.clear();
   for (const cb of cacheUpdateListeners) {
-    try { cb(snapshot); } catch (e) { /* listener errors must not break the poller */ }
+    try { cb(snapshot, dirty); } catch (e) { /* listener errors must not break the poller */ }
   }
 }
 
@@ -61,8 +72,14 @@ function normalizeTickerEntry(entry) {
 
 /** Replaces the cached board wholesale after a successful poll. */
 function applyMarketSnapshot(tickers, vehicles) {
+  const before = new Map(marketCache.tickers.map(t => [t.symbol, t]));
+  const next = tickers.map(normalizeTickerEntry);
+  for (const row of next) {
+    const prev = before.get(row.symbol);
+    if (!prev || tickFieldsChanged(prev, row)) dirtySymbols.add(row.symbol);
+  }
   marketCache.updatedAt = new Date().toISOString();
-  marketCache.tickers = tickers.map(normalizeTickerEntry);
+  marketCache.tickers = next;
   marketCache.vehicles = vehicles;
   marketCache.meta.lastError = null;
   notifyCacheUpdate();
@@ -77,8 +94,16 @@ function applyQuoteBatch(entries) {
   for (const raw of entries) {
     const e = normalizeTickerEntry(raw);
     const existing = bySym.get(e.symbol);
-    if (existing) Object.assign(existing, e);
-    else { const row = { ...e }; marketCache.tickers.push(row); bySym.set(e.symbol, row); }
+    if (existing) {
+      const prev = { price: existing.price, change: existing.change, percentChange: existing.percentChange, volume: existing.volume };
+      Object.assign(existing, e);
+      if (tickFieldsChanged(prev, existing)) dirtySymbols.add(e.symbol);
+    } else {
+      const row = { ...e };
+      marketCache.tickers.push(row);
+      bySym.set(e.symbol, row);
+      dirtySymbols.add(e.symbol);
+    }
   }
   marketCache.updatedAt = new Date().toISOString();
   marketCache.meta.lastError = null;
@@ -95,6 +120,7 @@ function ingestLiveTick(symbol, price, size) {
   if (!t) return;
   const hasPrevClose = Number.isFinite(t.prevClose) && t.prevClose > 0;
   const prev = hasPrevClose ? t.prevClose : t.price;
+  const prevTick = { price: t.price, change: t.change, percentChange: t.percentChange, volume: t.volume };
   t.price = price;
   if (hasPrevClose) {
     t.change = +(price - prev).toFixed(2);
@@ -104,6 +130,7 @@ function ingestLiveTick(symbol, price, size) {
     t.percentChange = prev ? +((price - prev) / prev * 100).toFixed(2) : 0;
   }
   t.volume = size ? (t.volume || 0) + size : t.volume;
+  if (tickFieldsChanged(prevTick, t)) dirtySymbols.add(symbol);
   marketCache.updatedAt = new Date().toISOString();
   if (!liveFlushPending) {
     liveFlushPending = true;
