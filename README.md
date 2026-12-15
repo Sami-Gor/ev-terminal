@@ -8,6 +8,8 @@
 
 A Bloomberg-style monitoring terminal for **pure-play EV OEMs and battery manufacturers** — Tesla, Rivian, Lucid, NIO, XPeng, Li Auto, Polestar, BYD, CATL, CALB, Panasonic Energy, LG Energy Solution and Albemarle — with live WebSocket pricing, a frame-buffered render loop, multi-timeframe charts, market-structure overlays, a position-sizing calculator, a paper-trade journal, commodity correlations and price alerts.
 
+**Live demo:** https://ev-terminal.onrender.com (simulated data, free tier — the first load can take ~50 seconds to wake up)
+
 > **Disclaimer:** this project is a monitoring/analysis tool, not investment advice. Without API keys it runs on a deterministic *simulated* feed; with keys it displays real market data. Nothing here is a recommendation.
 
 ---
@@ -63,6 +65,30 @@ cp .env.example .env
 | `ALLOWED_ORIGINS` | localhost variants | Comma-separated origins allowed to call the API and open the WebSocket feed. |
 
 Provider priority: **Polygon → FMP → simulated**. Keys are read only by `src/backend/config`; they are never sent to the browser or written to logs.
+
+## Deploy (Render)
+
+Deploy as a Render Web Service from this repo with the simulated public demo:
+
+| Setting | Value |
+|---|---|
+| Build command | `npm ci --omit=dev` |
+| Start command | `node server.js` |
+| Health check path | `/` |
+
+Environment variables:
+
+| Variable | Value |
+|---|---|
+| `DISTRIBUTION_MODE` | `public` |
+| `NODE_VERSION` | `22` |
+| `HOST` | `0.0.0.0` |
+| `ALLOWED_ORIGINS` | `https://<app-name>.onrender.com` |
+
+- Do **not** set `PORT` — the host injects it (the app reads `process.env.PORT`, default `3000`).
+- `HOST` defaults to `127.0.0.1`, so cloud hosts need `HOST=0.0.0.0` to accept external traffic.
+- The public demo runs only the simulated feed. Real Polygon/FMP data is for private or self-hosted use and must not be redistributed publicly.
+- `var/upgrade-interest.json` lives on an ephemeral disk on free hosts, so it resets on each deploy.
 
 ## Data sources & distribution mode
 
